@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: service_name
+  labels:
+    app: service_name
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: service_name
+  template:
+    metadata:
+      labels:
+        app: service_name
+    spec:
+      volumes:
+        - name: workspace-volume
+          emptyDir: {}
+        - name: gcp-secret-volume
+          secret:
+            secretName: gcp-keyfile-secret
+      initContainers:
+        - name: copy-gcp-resources
+          image: google/cloud-sdk:slim
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e;
+              echo "Verifying gcloud SDK installation..." &&
+              gcloud --version &&
+              gcloud auth activate-service-account --key-file=/secrets/keyfile &&
+              gcloud storage cp -r gs://$GCP_BUCKET/code/service_name/ /workspace/ &&
+              echo "Resources copied from GCP";
+          env:
+            - name: GCP_PROJECT_ID
+              value: "tranquil-harbor-443120-d0"
+            - name: GCP_BUCKET
+              value: "replit-project"
+          volumeMounts:
+            - name: workspace-volume
+              mountPath: /workspace
+            - name: gcp-secret-volume
+              mountPath: /secrets
+              readOnly: true
+      containers:
+        - name: runner
+          image: prashant0000/runner:latest
+          ports:
+            - containerPort: 3001
+            - containerPort: 3000
+          volumeMounts:
+            - name: workspace-volume
+              mountPath: /workspace
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: service_name
+spec:
+  selector:
+    app: service_name
+  ports:
+    - protocol: TCP
+      name: ws
+      port: 3001
+      targetPort: 3001
+    - protocol: TCP
+      name: user
+      port: 3000
+      targetPort: 3000
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: service_name
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: service_name.prashantz.live
+      http:
+        paths:
+          - path: /ws
+            pathType: Prefix
+            backend:
+              service:
+                name: service_name
+                port:
+                  number: 3001
+          - path: /user
+            pathType: Prefix
+            backend:
+              service:
+                name: service_name
+                port:
+                  number: 3000
